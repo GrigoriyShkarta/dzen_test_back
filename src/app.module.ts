@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { AnalyticsModule } from './analytics/analytics.module';
 import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { validateEnv } from './config/env.validation';
@@ -27,6 +28,7 @@ import { SessionsModule } from './sessions/sessions.module';
     ]),
     PrismaModule,
     AuthModule,
+    AnalyticsModule,
     OrdersModule,
     ProductsModule,
     SessionsModule,

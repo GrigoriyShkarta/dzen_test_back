@@ -6,6 +6,7 @@ import { io, Socket } from 'socket.io-client';
 import * as request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
+import { AnalyticsSummaryDto } from '../src/analytics/dto/analytics-response.dto';
 import {
   AuthResponseDto,
   AuthUserDto,
@@ -694,6 +695,27 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
         ],
       })
       .expect(400);
+  });
+
+  it('GET /api/analytics/summary requires auth and returns aggregated metrics', async () => {
+    await request(app.getHttpServer())
+      .get('/api/analytics/summary')
+      .expect(401);
+
+    const res = await request(app.getHttpServer())
+      .get('/api/analytics/summary')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    const summary = res.body as AnalyticsSummaryDto;
+    expect(summary.ordersCount).toBe(2);
+    expect(summary.productsCount).toBe(2);
+    expect(summary.totals).toEqual({
+      usd: 150.5,
+      uah: 3900.25,
+    });
+    expect(summary.productsByType).toHaveLength(2);
+    expect(summary.ordersByMonth).toHaveLength(2);
   });
 
   it('GET /api/orders returns orders with counts and currency totals', async () => {
