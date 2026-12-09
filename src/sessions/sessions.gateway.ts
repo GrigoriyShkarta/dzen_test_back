@@ -3,10 +3,13 @@ import { OnEvent } from '@nestjs/event-emitter';
 import {
   OnGatewayConnection,
   OnGatewayDisconnect,
+  OnGatewayInit,
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { AuthService } from '../auth/auth.service';
+import type { AuthenticatedUser } from '../auth/types/jwt-payload';
 import {
   InventoryChangedPayload,
   InventoryEventNames,
@@ -22,9 +25,31 @@ export interface ActiveSessionsPayload {
   count: number;
 }
 
+interface AuthenticatedSocketData {
+  user?: AuthenticatedUser;
+}
+
 const DEFAULT_BROADCAST_INTERVAL_MS = 150;
 const DEFAULT_MAX_CONNECTIONS_PER_IP = 30;
 const MAX_WS_PAYLOAD_BYTES = 16 * 1024;
+
+function extractSocketToken(client: Socket): string | null {
+  const auth = client.handshake?.auth as Record<string, unknown> | undefined;
+  const authToken = auth?.token;
+  if (typeof authToken === 'string' && authToken.trim().length > 0) {
+    return authToken.trim();
+  }
+
+  const headerAuth = client.handshake?.headers?.authorization;
+  if (typeof headerAuth === 'string') {
+    const [scheme, token] = headerAuth.split(' ');
+    if (scheme?.toLowerCase() === 'bearer' && token?.trim()) {
+      return token.trim();
+    }
+  }
+
+  return null;
+}
 
 @WebSocketGateway({
   maxHttpBufferSize: MAX_WS_PAYLOAD_BYTES,
@@ -34,7 +59,11 @@ const MAX_WS_PAYLOAD_BYTES = 16 * 1024;
   },
 })
 export class SessionsGateway
-  implements OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
+  implements
+    OnGatewayInit,
+    OnGatewayConnection,
+    OnGatewayDisconnect,
+    OnModuleDestroy
 {
   private readonly logger = new Logger(SessionsGateway.name);
   private readonly broadcastIntervalMs: number;
@@ -46,7 +75,10 @@ export class SessionsGateway
   @WebSocketServer()
   server!: Server;
 
-  constructor(private readonly sessionsService: SessionsService) {
+  constructor(
+    private readonly sessionsService: SessionsService,
+    private readonly authService: AuthService,
+  ) {
     const parsed = Number(process.env.WS_BROADCAST_INTERVAL_MS);
     this.broadcastIntervalMs =
       Number.isFinite(parsed) && parsed >= 0
@@ -60,6 +92,12 @@ export class SessionsGateway
         : DEFAULT_MAX_CONNECTIONS_PER_IP;
   }
 
+  afterInit(server: Server): void {
+    server.use((socket, next) => {
+      void this.authenticateSocket(socket, next);
+    });
+  }
+
   onModuleDestroy(): void {
     if (this.broadcastTimer) {
       clearTimeout(this.broadcastTimer);
@@ -68,6 +106,15 @@ export class SessionsGateway
   }
 
   handleConnection(client: Socket): void {
+    const data = client.data as AuthenticatedSocketData;
+    if (!data?.user) {
+      this.logger.warn(
+        `Rejected unauthenticated WebSocket connection ${client.id}`,
+      );
+      client.disconnect(true);
+      return;
+    }
+
     const clientIp = client.handshake?.address || 'unknown';
     let ipSet = this.socketsByIp.get(clientIp);
     if (!ipSet) {
@@ -176,5 +223,24 @@ export class SessionsGateway
   private broadcastInventoryChange(payload: InventoryChangedPayload): void {
     if (!this.server) return;
     this.server.emit('inventoryChanged', payload);
+  }
+
+  private async authenticateSocket(
+    socket: Socket,
+    next: (err?: Error) => void,
+  ): Promise<void> {
+    const token = extractSocketToken(socket);
+    if (!token) {
+      next(new Error('Unauthorized'));
+      return;
+    }
+
+    try {
+      const user = await this.authService.verifyAccessToken(token);
+      (socket.data as AuthenticatedSocketData).user = user;
+      next();
+    } catch {
+      next(new Error('Unauthorized'));
+    }
   }
 }

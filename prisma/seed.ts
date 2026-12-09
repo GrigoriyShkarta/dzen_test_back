@@ -1,3 +1,4 @@
+import { randomBytes, scryptSync } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 
 if (!process.env.DATABASE_URL && typeof process.loadEnvFile === 'function') {
@@ -10,7 +11,24 @@ if (!process.env.DATABASE_URL && typeof process.loadEnvFile === 'function') {
 
 const prisma = new PrismaClient();
 
+function hashPasswordSync(password: string): string {
+  const saltHex = randomBytes(16).toString('hex');
+  const derivedHex = scryptSync(password, saltHex, 64).toString('hex');
+  return `${saltHex}:${derivedHex}`;
+}
+
 async function seed(): Promise<void> {
+  await prisma.user.upsert({
+    where: { email: 'demo@inventory.local' },
+    create: {
+      email: 'demo@inventory.local',
+      name: 'Demo User',
+      role: 'ADMIN',
+      passwordHash: hashPasswordSync('Demo1234!'),
+    },
+    update: {},
+  });
+
   const existingCount = await prisma.order.count();
   if (existingCount > 0) {
     console.log(`Seed skipped: ${existingCount} orders already exist.`);

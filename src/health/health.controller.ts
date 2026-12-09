@@ -5,6 +5,7 @@ import {
   ApiProperty,
   ApiTags,
 } from '@nestjs/swagger';
+import { Public } from '../auth/decorators/public.decorator';
 import { PrismaService } from '../database/prisma.service';
 
 export class HealthResponseDto {
@@ -23,6 +24,7 @@ export class HealthResponseDto {
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
 
+  @Public()
   @Get()
   @ApiOperation({ summary: 'Check API and MySQL database readiness' })
   @ApiOkResponse({ type: HealthResponseDto })

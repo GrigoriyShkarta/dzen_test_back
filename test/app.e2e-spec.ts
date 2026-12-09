@@ -1,10 +1,15 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
+import * as cookieParser from 'cookie-parser';
 import { io, Socket } from 'socket.io-client';
 import * as request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
+import {
+  AuthResponseDto,
+  AuthUserDto,
+} from '../src/auth/dto/auth-response.dto';
 import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter';
 import { securityHeadersMiddleware } from '../src/common/middleware/security-headers.middleware';
 import { PrismaService } from '../src/database/prisma.service';
@@ -45,6 +50,22 @@ interface MemoryOrder {
   title: string;
   description: string | null;
   date: Date;
+}
+
+interface MemoryUser {
+  id: number;
+  email: string;
+  name: string;
+  role: string;
+  passwordHash: string;
+}
+
+interface MemoryRefreshToken {
+  id: number;
+  tokenHash: string;
+  userId: number;
+  expiresAt: Date;
+  revokedAt: Date | null;
 }
 
 function createInMemoryPrismaMock(): Partial<PrismaService> {
@@ -127,11 +148,130 @@ function createInMemoryPrismaMock(): Partial<PrismaService> {
   let nextOrderId = 3;
   let nextProductId = 3;
   let nextPriceId = 5;
+  const users: MemoryUser[] = [];
+  const refreshTokens: MemoryRefreshToken[] = [];
+  let nextUserId = 1;
+  let nextRefreshTokenId = 1;
 
   const client = {
     $queryRaw: jest.fn().mockResolvedValue([{ '1': 1 }]),
     $connect: jest.fn().mockResolvedValue(undefined),
     $disconnect: jest.fn().mockResolvedValue(undefined),
+    user: {
+      findUnique: jest.fn(
+        ({ where }: { where: { id?: number; email?: string } }) => {
+          const found = users.find(
+            (u) =>
+              (where.id !== undefined && u.id === where.id) ||
+              (where.email !== undefined && u.email === where.email),
+          );
+          return Promise.resolve(found ?? null);
+        },
+      ),
+      create: jest.fn(
+        ({
+          data,
+        }: {
+          data: {
+            email: string;
+            name: string;
+            passwordHash: string;
+            role?: string;
+          };
+        }) => {
+          const created: MemoryUser = {
+            id: nextUserId++,
+            email: data.email,
+            name: data.name,
+            role: data.role ?? 'USER',
+            passwordHash: data.passwordHash,
+          };
+          users.push(created);
+          return Promise.resolve(created);
+        },
+      ),
+      update: jest.fn(
+        ({
+          where,
+          data,
+        }: {
+          where: { id: number };
+          data: { name?: string; email?: string; passwordHash?: string };
+        }) => {
+          const existing = users.find((u) => u.id === where.id);
+          if (!existing) {
+            return Promise.reject(new Error('User not found'));
+          }
+          if (data.name !== undefined) existing.name = data.name;
+          if (data.email !== undefined) existing.email = data.email;
+          if (data.passwordHash !== undefined) {
+            existing.passwordHash = data.passwordHash;
+          }
+          return Promise.resolve(existing);
+        },
+      ),
+    },
+    refreshToken: {
+      create: jest.fn(
+        ({
+          data,
+        }: {
+          data: { tokenHash: string; userId: number; expiresAt: Date };
+        }) => {
+          const record: MemoryRefreshToken = {
+            id: nextRefreshTokenId++,
+            tokenHash: data.tokenHash,
+            userId: data.userId,
+            expiresAt: data.expiresAt,
+            revokedAt: null,
+          };
+          refreshTokens.push(record);
+          return Promise.resolve(record);
+        },
+      ),
+      findUnique: jest.fn(({ where }: { where: { tokenHash: string } }) => {
+        const found = refreshTokens.find(
+          (t) => t.tokenHash === where.tokenHash,
+        );
+        if (!found) return Promise.resolve(null);
+        const user = users.find((u) => u.id === found.userId);
+        return Promise.resolve({ ...found, user });
+      }),
+      updateMany: jest.fn(
+        ({
+          where,
+          data,
+        }: {
+          where: {
+            id?: number;
+            userId?: number;
+            tokenHash?: string;
+            revokedAt?: null;
+          };
+          data: { revokedAt: Date };
+        }) => {
+          let count = 0;
+          for (const token of refreshTokens) {
+            const idMatch = where.id === undefined || token.id === where.id;
+            const userIdMatch =
+              where.userId === undefined || token.userId === where.userId;
+            const hashMatch =
+              where.tokenHash === undefined ||
+              token.tokenHash === where.tokenHash;
+            const revokedMatch =
+              where.revokedAt === undefined ||
+              token.revokedAt === where.revokedAt;
+
+            if (idMatch && userIdMatch && hashMatch && revokedMatch) {
+              token.revokedAt = data.revokedAt;
+              count += 1;
+            }
+          }
+          return Promise.resolve({ count });
+        },
+      ),
+      deleteMany: jest.fn(() => Promise.resolve({ count: 0 })),
+    },
     order: {
       findMany: jest.fn((args?: { skip?: number; take?: number }) => {
         let sorted = [...orders].sort(
@@ -318,6 +458,7 @@ function createInMemoryPrismaMock(): Partial<PrismaService> {
 describe('Orders & Products API + Socket.IO (e2e)', () => {
   let app: INestApplication<App>;
   let baseUrl: string;
+  let accessToken: string;
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
@@ -331,6 +472,7 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
 
     app = moduleFixture.createNestApplication();
     app.use(securityHeadersMiddleware);
+    app.use(cookieParser());
     app.setGlobalPrefix('api');
     app.useGlobalPipes(
       new ValidationPipe({
@@ -343,13 +485,25 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
 
     await app.listen(0);
     baseUrl = await app.getUrl();
+
+    const registerRes = await request(app.getHttpServer())
+      .post('/api/auth/register')
+      .send({
+        email: 'e2e@inventory.local',
+        name: 'E2E User',
+        password: 'StrongPassword123!',
+      })
+      .expect(201);
+
+    const authBody = registerRes.body as AuthResponseDto;
+    accessToken = authBody.accessToken;
   });
 
   afterAll(async () => {
     await app.close();
   });
 
-  it('GET /api/health returns database up status and security headers', async () => {
+  it('GET /api/health returns database up status and security headers without auth', async () => {
     const res = await request(app.getHttpServer())
       .get('/api/health')
       .expect(200);
@@ -367,9 +521,163 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
     );
   });
 
+  it('rejects unauthenticated requests to protected endpoints with 401', async () => {
+    await request(app.getHttpServer()).get('/api/orders').expect(401);
+    await request(app.getHttpServer()).get('/api/products').expect(401);
+    await request(app.getHttpServer()).get('/api/auth/me').expect(401);
+    await request(app.getHttpServer())
+      .post('/api/orders')
+      .send({ title: 'Unauthorized Order' })
+      .expect(401);
+  });
+
+  it('supports login, /auth/me, httpOnly refresh cookie rotation, and logout', async () => {
+    const loginRes = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({
+        email: 'e2e@inventory.local',
+        password: 'StrongPassword123!',
+      })
+      .expect(200);
+
+    const loginBody = loginRes.body as AuthResponseDto;
+    expect(loginBody.accessToken).toBeTruthy();
+    expect(loginBody.user.email).toBe('e2e@inventory.local');
+    expect(loginRes.headers['cache-control']).toBe('no-store');
+
+    const rawSetCookie = loginRes.headers['set-cookie'] as
+      string | string[] | undefined;
+    const cookies = Array.isArray(rawSetCookie)
+      ? rawSetCookie
+      : rawSetCookie
+        ? [rawSetCookie]
+        : [];
+    const refreshCookie = cookies.find((c) => c.startsWith('refresh_token='));
+    expect(refreshCookie).toBeDefined();
+    expect(refreshCookie).toContain('HttpOnly');
+
+    const meRes = await request(app.getHttpServer())
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${loginBody.accessToken}`)
+      .expect(200);
+    const meBody = meRes.body as AuthUserDto;
+    expect(meBody.email).toBe('e2e@inventory.local');
+
+    const cookiePair = (refreshCookie ?? '').split(';')[0];
+    const refreshRes = await request(app.getHttpServer())
+      .post('/api/auth/refresh')
+      .set('Cookie', cookiePair)
+      .expect(200);
+
+    const refreshedBody = refreshRes.body as AuthResponseDto;
+    expect(refreshedBody.accessToken).toBeTruthy();
+    const rotatedSetCookie = refreshRes.headers['set-cookie'] as
+      string | string[] | undefined;
+    const rotatedCookies = Array.isArray(rotatedSetCookie)
+      ? rotatedSetCookie
+      : rotatedSetCookie
+        ? [rotatedSetCookie]
+        : [];
+    const rotatedCookie = rotatedCookies.find((c) =>
+      c.startsWith('refresh_token='),
+    );
+    expect(rotatedCookie).toBeDefined();
+    const rotatedPair = (rotatedCookie ?? '').split(';')[0];
+    expect(rotatedPair).not.toBe(cookiePair);
+
+    await request(app.getHttpServer())
+      .post('/api/auth/refresh')
+      .set('Cookie', cookiePair)
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .post('/api/auth/logout')
+      .set('Cookie', rotatedPair)
+      .expect(200)
+      .expect({ loggedOut: true });
+
+    await request(app.getHttpServer())
+      .post('/api/auth/refresh')
+      .set('Cookie', rotatedPair)
+      .expect(401);
+  });
+
+  it('PATCH /api/auth/me and PATCH /api/auth/password update profile and password', async () => {
+    const firstUserRes = await request(app.getHttpServer())
+      .post('/api/auth/register')
+      .send({
+        email: 'settings-user@inventory.local',
+        name: 'Settings User',
+        password: 'InitialPassword1!',
+      })
+      .expect(201);
+    const firstAuth = firstUserRes.body as AuthResponseDto;
+
+    await request(app.getHttpServer())
+      .post('/api/auth/register')
+      .send({
+        email: 'taken@inventory.local',
+        name: 'Taken User',
+        password: 'InitialPassword1!',
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .patch('/api/auth/me')
+      .set('Authorization', `Bearer ${firstAuth.accessToken}`)
+      .send({ email: 'taken@inventory.local' })
+      .expect(409);
+
+    const updatedRes = await request(app.getHttpServer())
+      .patch('/api/auth/me')
+      .set('Authorization', `Bearer ${firstAuth.accessToken}`)
+      .send({
+        name: 'Renamed Settings User',
+        email: 'renamed@inventory.local',
+      })
+      .expect(200);
+    const updatedAuth = updatedRes.body as AuthResponseDto;
+    expect(updatedAuth.user).toEqual({
+      id: firstAuth.user.id,
+      name: 'Renamed Settings User',
+      email: 'renamed@inventory.local',
+      role: 'USER',
+    });
+
+    await request(app.getHttpServer())
+      .patch('/api/auth/password')
+      .set('Authorization', `Bearer ${updatedAuth.accessToken}`)
+      .send({
+        currentPassword: 'WrongPassword1!',
+        newPassword: 'NewPassword123!',
+      })
+      .expect(400);
+
+    const pwRes = await request(app.getHttpServer())
+      .patch('/api/auth/password')
+      .set('Authorization', `Bearer ${updatedAuth.accessToken}`)
+      .send({
+        currentPassword: 'InitialPassword1!',
+        newPassword: 'NewPassword123!',
+      })
+      .expect(200);
+
+    const pwAuth = pwRes.body as AuthResponseDto;
+    expect(pwAuth.accessToken).toBeTruthy();
+
+    await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .send({
+        email: 'renamed@inventory.local',
+        password: 'NewPassword123!',
+      })
+      .expect(200);
+  });
+
   it('POST /api/products rejects unsafe non-http(s) photo URLs', async () => {
     await request(app.getHttpServer())
       .post('/api/products')
+      .set('Authorization', `Bearer ${accessToken}`)
       .send({
         title: 'Test Monitor',
         serialNumber: '99.111',
@@ -391,6 +699,7 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
   it('GET /api/orders returns orders with counts and currency totals', async () => {
     const res = await request(app.getHttpServer())
       .get('/api/orders')
+      .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
 
     expect(res.headers['x-total-count']).toBe('2');
@@ -411,11 +720,18 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
   });
 
   it('GET /api/orders/:id validates id and returns 404 when missing', async () => {
-    await request(app.getHttpServer()).get('/api/orders/abc').expect(400);
-    await request(app.getHttpServer()).get('/api/orders/999').expect(404);
+    await request(app.getHttpServer())
+      .get('/api/orders/abc')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(400);
+    await request(app.getHttpServer())
+      .get('/api/orders/999')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(404);
 
     const res = await request(app.getHttpServer())
       .get('/api/orders/1')
+      .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
 
     const detail = res.body as OrderDetailDto;
@@ -425,6 +741,7 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
   it('GET /api/products filters by type and returns product types', async () => {
     const typesRes = await request(app.getHttpServer())
       .get('/api/products/types')
+      .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
 
     const typesBody = typesRes.body as ProductTypesResponseDto;
@@ -432,6 +749,7 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
 
     const filteredRes = await request(app.getHttpServer())
       .get('/api/products?type=Monitors')
+      .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
 
     const filtered = filteredRes.body as ProductDto[];
@@ -442,11 +760,13 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
   it('POST /api/orders and DELETE /api/orders/:id manage lifecycle', async () => {
     await request(app.getHttpServer())
       .post('/api/orders')
+      .set('Authorization', `Bearer ${accessToken}`)
       .send({ title: '' })
       .expect(400);
 
     const createdRes = await request(app.getHttpServer())
       .post('/api/orders')
+      .set('Authorization', `Bearer ${accessToken}`)
       .send({ title: 'Order 3', description: 'Created in test' })
       .expect(201);
 
@@ -455,12 +775,42 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
 
     await request(app.getHttpServer())
       .delete(`/api/orders/${created.id}`)
+      .set('Authorization', `Bearer ${accessToken}`)
       .expect(200)
       .expect({ deleted: true, id: created.id });
 
     await request(app.getHttpServer())
       .get(`/api/orders/${created.id}`)
+      .set('Authorization', `Bearer ${accessToken}`)
       .expect(404);
+  });
+
+  it('rejects unauthenticated Socket.IO connections', async () => {
+    const unauthorizedClient = io(baseUrl, {
+      transports: ['websocket'],
+      reconnection: false,
+    });
+
+    const errorMessage = await new Promise<string>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        reject(
+          new Error('Expected Socket.IO connection to fail with auth error'),
+        );
+      }, 3000);
+
+      unauthorizedClient.on('connect', () => {
+        clearTimeout(timeout);
+        reject(new Error('Unauthorized socket should not connect'));
+      });
+
+      unauthorizedClient.on('connect_error', (err: Error) => {
+        clearTimeout(timeout);
+        resolve(err.message);
+      });
+    });
+
+    expect(errorMessage).toBe('Unauthorized');
+    unauthorizedClient.disconnect();
   });
 
   it('broadcasts activeSessions count via Socket.IO across connections', async () => {
@@ -481,10 +831,16 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
         socket.on('activeSessions', handler);
       });
 
-    const client1 = io(baseUrl, { transports: ['websocket'] });
+    const client1 = io(baseUrl, {
+      transports: ['websocket'],
+      auth: { token: accessToken },
+    });
     await waitForCount(client1, 1);
 
-    const client2 = io(baseUrl, { transports: ['websocket'] });
+    const client2 = io(baseUrl, {
+      transports: ['websocket'],
+      auth: { token: accessToken },
+    });
     const countOnClient1 = waitForCount(client1, 2);
     const countOnClient2 = waitForCount(client2, 2);
     await Promise.all([countOnClient1, countOnClient2]);
@@ -499,7 +855,10 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
   it('broadcasts inventoryChanged via Socket.IO when orders are created and deleted', async () => {
     const events: Array<{ entity: string; action: string; orderId: number }> =
       [];
-    const client = io(baseUrl, { transports: ['websocket'] });
+    const client = io(baseUrl, {
+      transports: ['websocket'],
+      auth: { token: accessToken },
+    });
 
     await new Promise<void>((resolve) => {
       client.on('connect', () => resolve());
@@ -514,6 +873,7 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
 
     const createdRes = await request(app.getHttpServer())
       .post('/api/orders')
+      .set('Authorization', `Bearer ${accessToken}`)
       .send({ title: 'EDA Order' })
       .expect(201);
 
@@ -521,6 +881,7 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
 
     await request(app.getHttpServer())
       .delete(`/api/orders/${created.id}`)
+      .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
 
     await new Promise((resolve) => setTimeout(resolve, 150));

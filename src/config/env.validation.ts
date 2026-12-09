@@ -33,6 +33,26 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   CORS_ORIGINS: string = 'http://localhost:3000';
+
+  @IsOptional()
+  @IsString()
+  JWT_ACCESS_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  JWT_REFRESH_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  JWT_ACCESS_EXPIRES_IN: string = '15m';
+
+  @IsOptional()
+  @IsString()
+  JWT_REFRESH_EXPIRES_IN: string = '7d';
+
+  @IsOptional()
+  @IsString()
+  COOKIE_SECURE?: string;
 }
 
 export function validateEnv(
@@ -65,6 +85,21 @@ export function validateEnv(
     throw new Error(
       'Environment validation failed: DATABASE_URL is required outside test mode.',
     );
+  }
+
+  if (validatedConfig.NODE_ENV === NodeEnvironment.Production) {
+    const accessSecret = validatedConfig.JWT_ACCESS_SECRET?.trim() ?? '';
+    const refreshSecret = validatedConfig.JWT_REFRESH_SECRET?.trim() ?? '';
+    if (accessSecret.length < 16 || refreshSecret.length < 16) {
+      throw new Error(
+        'Environment validation failed: JWT_ACCESS_SECRET and JWT_REFRESH_SECRET (min 16 chars) are required in production.',
+      );
+    }
+    if (accessSecret === refreshSecret) {
+      throw new Error(
+        'Environment validation failed: JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct.',
+      );
+    }
   }
 
   return validatedConfig;

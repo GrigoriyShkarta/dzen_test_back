@@ -3,7 +3,9 @@ import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import * as cookieParser from 'cookie-parser';
 import { json, urlencoded } from 'express';
+import { REFRESH_TOKEN_COOKIE } from './auth/auth.constants';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { securityHeadersMiddleware } from './common/middleware/security-headers.middleware';
@@ -25,6 +27,7 @@ async function bootstrap(): Promise<void> {
 
   app.disable('x-powered-by');
   app.use(securityHeadersMiddleware);
+  app.use(cookieParser());
   app.use(json({ limit: '100kb' }));
   app.use(urlencoded({ extended: true, limit: '100kb' }));
 
@@ -56,6 +59,8 @@ async function bootstrap(): Promise<void> {
         'REST & Socket.IO API for the Orders & Products inventory SPA',
       )
       .setVersion('1.0')
+      .addBearerAuth()
+      .addCookieAuth(REFRESH_TOKEN_COOKIE)
       .build();
     const document = SwaggerModule.createDocument(app, swaggerConfig);
     SwaggerModule.setup('api/docs', app, document);
