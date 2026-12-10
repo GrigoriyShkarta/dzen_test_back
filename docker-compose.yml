@@ -8,12 +8,14 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE:-dzen_inventory}
       MYSQL_USER: ${MYSQL_USER:-dzen_user}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-dzen_password}
-    ports:
-      - '3306:3306'
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ['CMD', 'mysqladmin', 'ping', '-h', 'localhost', '-udzen_user', '-pdzen_password']
+      test:
+        [
+          'CMD-SHELL',
+          'mysqladmin ping -h localhost -u"$${MYSQL_USER}" -p"$${MYSQL_PASSWORD}"',
+        ]
       interval: 5s
       timeout: 5s
       retries: 15
@@ -22,8 +24,6 @@ services:
     image: redis:7-alpine
     container_name: dzen_redis
     restart: unless-stopped
-    ports:
-      - '6379:6379'
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 5s
@@ -43,6 +43,7 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: ${NODE_ENV:-production}
+      SERVICE_ROLE: ${SERVICE_ROLE:-api}
       PORT: 4000
       DATABASE_URL: mysql://${MYSQL_USER:-dzen_user}:${MYSQL_PASSWORD:-dzen_password}@mysql:3306/${MYSQL_DATABASE:-dzen_inventory}
       REDIS_URL: redis://redis:6379
@@ -59,6 +60,34 @@ services:
              node dist/main"
     healthcheck:
       test: ['CMD', 'node', '-e', "fetch('http://localhost:4000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  realtime-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.realtime
+    container_name: dzen_realtime_gateway
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      SERVICE_ROLE: realtime
+      REALTIME_PORT: 4001
+      DATABASE_URL: mysql://${MYSQL_USER:-dzen_user}:${MYSQL_PASSWORD:-dzen_password}@mysql:3306/${MYSQL_DATABASE:-dzen_inventory}
+      REDIS_URL: redis://redis:6379
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET must be set}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET must be set}
+    ports:
+      - '4001:4001'
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://localhost:4001/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 10

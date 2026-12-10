@@ -1,0 +1,10 @@
+# Local development override: exposes MySQL and Redis ports on localhost only.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+services:
+  mysql:
+    ports:
+      - '127.0.0.1:3306:3306'
+
+  redis:
+    ports:
+      - '127.0.0.1:6379:6379'

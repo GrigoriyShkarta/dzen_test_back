@@ -12,6 +12,7 @@ import type { CookieOptions } from 'express';
 import { PrismaService } from '../database/prisma.service';
 import { NodeEnvironment } from '../config/env.validation';
 import {
+  ACCESS_COOKIE_PATH,
   DEV_JWT_ACCESS_SECRET,
   DEV_JWT_REFRESH_SECRET,
   REFRESH_COOKIE_PATH,
@@ -496,6 +497,24 @@ export class AuthService {
       name: payload.name,
       role: payload.role,
     };
+  }
+
+  getAccessCookieOptions(includeMaxAge = true): CookieOptions {
+    const base: CookieOptions = {
+      httpOnly: true,
+      sameSite: this.cookieSameSite,
+      secure: this.cookieSecure,
+      path: ACCESS_COOKIE_PATH,
+    };
+
+    if (includeMaxAge) {
+      return {
+        ...base,
+        maxAge: this.accessTtlSeconds * 1000,
+      };
+    }
+
+    return base;
   }
 
   getRefreshCookieOptions(expiresAt?: Date): CookieOptions {

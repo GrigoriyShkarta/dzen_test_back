@@ -16,9 +16,10 @@ Target scenario from the assessment specification:
    - Naive `server.emit('activeSessions')` on every connect/disconnect creates $O(N^2)$ outbound fan-out during reconnect storms (10,000 tabs reconnecting = 100,000,000 frames).
    - `SessionsGateway` immediately sends the authoritative count to the newly connected socket (`client.emit`) and coalesces global broadcasts into a `150ms` window (`WS_BROADCAST_INTERVAL_MS`), capping global broadcasts to at most ~6.7/sec regardless of connection churn.
    - Anonymous presence connections are allowed so `/login` tabs are counted in `activeSessions`, while private `inventoryChanged` broadcasts are isolated to the `authenticated` room. Clients rotate JWTs in-place via `auth:refresh` without dropping the socket.
-2. **Redis-Backed Horizontal Socket.IO Scaling (`RedisIoAdapter` + `RedisSessionsStore`)**
-   - When `REDIS_URL` is configured (including in `docker-compose.yml`), `main.ts` attaches `@socket.io/redis-adapter` (`src/sessions/redis-io.adapter.ts`) and `SessionsModule` provides `RedisSessionsStore` (`SADD`/`SREM`/`SCARD` with graceful pod-local cleanup on shutdown).
-   - When `REDIS_URL` is omitted (local dev / unit & e2e tests), the system seamlessly falls back to `InMemorySessionsStore` and the default Socket.IO adapter.
+2. **Redis-Backed Horizontal Socket.IO Scaling (`RedisIoAdapter` + `RedisSessionsStore` ZSET TTL)**
+   - When `REDIS_URL` is configured (including in `docker-compose.yml`), `main.ts` / `realtime-main.ts` attach `@socket.io/redis-adapter` (`src/sessions/redis-io.adapter.ts`) and `SessionsModule` provides `RedisSessionsStore`.
+   - `RedisSessionsStore` stores active socket IDs in a Redis **Sorted Set (`ZSET`)** keyed by last heartbeat timestamp (`ZADD` + `ZREMRANGEBYSCORE` + `ZCARD`), with a periodic pod heartbeat (`ttlMs / 3`, default `60s` TTL). Orphaned sessions from abruptly crashed pods (`SIGKILL`/OOM) expire automatically without drifting the global counter.
+   - `SessionsGateway` coalesces both `activeSessions` (`150ms`) and `inventoryChanged` (`50ms`, deduplicated per entity/action/id) broadcasts.
 3. **Database Indexing & DB-Level Pagination**
    - MySQL indexes on `orders(date)`, `orders(warehouse_id)`, `products(order_id)`, `products(type)`, `products(specification)`, `refresh_tokens(user_id)`, and `refresh_tokens(expires_at)` prevent full table scans.
    - `GET /api/orders` and `GET /api/products` support DB pagination (`?page=&limit=`, capped at `limit <= 100`) with `X-Total-Count`.
@@ -27,9 +28,12 @@ Target scenario from the assessment specification:
 
 ---
 
-## 3. Evolution Path: Microservices
+## 3. Microservices Topology (`Inventory API` + `Realtime Gateway`)
 
-Start with the NestJS modular monolith; extract services only when independent scaling, failure isolation, or deployment cadence justifies the operational overhead:
+The backend supports both single-process development (`SERVICE_ROLE=monolith`) and split microservice deployment in `docker-compose.yml`:
+
+- **`backend` (`Inventory API`, `SERVICE_ROLE=api`, port `4000`)**: handles REST, GraphQL, Auth (issuing `httpOnly` `access_token` + rotating `refresh_token` cookies), and MySQL persistence via Prisma. Publishes domain events (`inventory.*`) over Redis Pub/Sub via `RedisEventBridgeService`.
+- **`realtime-gateway` (`Realtime / Presence Microservice`, `SERVICE_ROLE=realtime`, port `4001`, `Dockerfile.realtime` -> `dist/realtime-main`)**: standalone NestJS process running `RealtimeGatewayModule` (Socket.IO + `@socket.io/redis-adapter` + `RedisSessionsStore` ZSET TTL), subscribing to Redis domain events and fanning them out to authenticated rooms.
 
 ```mermaid
 flowchart LR

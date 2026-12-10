@@ -9,6 +9,7 @@ import type { Request, Response } from 'express';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
+import { RedisEventBridgeService } from './common/events/redis-event-bridge.service';
 import { AppThrottlerGuard } from './common/guards/app-throttler.guard';
 import { NodeEnvironment, validateEnv } from './config/env.validation';
 import { PrismaModule } from './database/prisma.module';
@@ -66,6 +67,7 @@ import { WarehousesModule } from './warehouses/warehouses.module';
     HealthModule,
   ],
   providers: [
+    RedisEventBridgeService,
     {
       provide: APP_GUARD,
       useClass: AppThrottlerGuard,

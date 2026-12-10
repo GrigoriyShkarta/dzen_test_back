@@ -1,0 +1,29 @@
+FROM node:22-alpine AS deps
+WORKDIR /app
+COPY package*.json ./
+COPY prisma ./prisma
+RUN npm ci
+
+FROM node:22-alpine AS builder
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN npx prisma generate && npm run build
+
+FROM node:22-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+ENV SERVICE_ROLE=realtime
+ENV REALTIME_PORT=4001
+
+COPY --chown=node:node package*.json ./
+COPY --chown=node:node prisma ./prisma
+RUN npm ci --omit=dev && npx prisma generate && npm cache clean --force && chown -R node:node /app
+
+COPY --chown=node:node --from=builder /app/dist ./dist
+
+USER node
+EXPOSE 4001
+HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=5 \
+  CMD node -e "fetch('http://127.0.0.1:4001/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+CMD ["node", "dist/realtime-main"]

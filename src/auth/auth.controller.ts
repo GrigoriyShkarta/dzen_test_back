@@ -24,7 +24,7 @@ import {
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
-import { REFRESH_TOKEN_COOKIE } from './auth.constants';
+import { ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE } from './auth.constants';
 import { AuthService } from './auth.service';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { Public } from './decorators/public.decorator';
@@ -68,6 +68,11 @@ export class AuthController {
   ): Promise<AuthResponseDto> {
     const result = await this.authService.register(dto);
     res.cookie(
+      ACCESS_TOKEN_COOKIE,
+      result.accessToken,
+      this.authService.getAccessCookieOptions(),
+    );
+    res.cookie(
       REFRESH_TOKEN_COOKIE,
       result.refreshToken,
       this.authService.getRefreshCookieOptions(result.refreshExpiresAt),
@@ -95,6 +100,11 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponseDto> {
     const result = await this.authService.login(dto);
+    res.cookie(
+      ACCESS_TOKEN_COOKIE,
+      result.accessToken,
+      this.authService.getAccessCookieOptions(),
+    );
     res.cookie(
       REFRESH_TOKEN_COOKIE,
       result.refreshToken,
@@ -127,6 +137,10 @@ export class AuthController {
     const rawRefreshToken = readRefreshCookie(req);
     if (!rawRefreshToken) {
       res.clearCookie(
+        ACCESS_TOKEN_COOKIE,
+        this.authService.getAccessCookieOptions(false),
+      );
+      res.clearCookie(
         REFRESH_TOKEN_COOKIE,
         this.authService.getRefreshCookieOptions(),
       );
@@ -135,6 +149,11 @@ export class AuthController {
 
     try {
       const result = await this.authService.refresh(rawRefreshToken);
+      res.cookie(
+        ACCESS_TOKEN_COOKIE,
+        result.accessToken,
+        this.authService.getAccessCookieOptions(),
+      );
       res.cookie(
         REFRESH_TOKEN_COOKIE,
         result.refreshToken,
@@ -145,6 +164,10 @@ export class AuthController {
         user: result.user,
       };
     } catch (error) {
+      res.clearCookie(
+        ACCESS_TOKEN_COOKIE,
+        this.authService.getAccessCookieOptions(false),
+      );
       res.clearCookie(
         REFRESH_TOKEN_COOKIE,
         this.authService.getRefreshCookieOptions(),
@@ -166,6 +189,10 @@ export class AuthController {
   ): Promise<LogoutResponseDto> {
     const rawRefreshToken = readRefreshCookie(req);
     await this.authService.logout(rawRefreshToken);
+    res.clearCookie(
+      ACCESS_TOKEN_COOKIE,
+      this.authService.getAccessCookieOptions(false),
+    );
     res.clearCookie(
       REFRESH_TOKEN_COOKIE,
       this.authService.getRefreshCookieOptions(),
@@ -231,6 +258,11 @@ export class AuthController {
       throw new UnauthorizedException('Authentication required');
     }
     const result = await this.authService.changePassword(user.id, dto);
+    res.cookie(
+      ACCESS_TOKEN_COOKIE,
+      result.accessToken,
+      this.authService.getAccessCookieOptions(),
+    );
     res.cookie(
       REFRESH_TOKEN_COOKIE,
       result.refreshToken,

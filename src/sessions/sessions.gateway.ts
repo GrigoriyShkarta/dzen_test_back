@@ -37,6 +37,7 @@ interface AuthRefreshPayload {
 }
 
 const DEFAULT_BROADCAST_INTERVAL_MS = 150;
+const DEFAULT_INVENTORY_COALESCE_MS = 50;
 const DEFAULT_MAX_CONNECTIONS_PER_IP = 30;
 const MAX_WS_PAYLOAD_BYTES = 16 * 1024;
 const AUTHENTICATED_ROOM = 'authenticated';
@@ -75,10 +76,16 @@ export class SessionsGateway
 {
   private readonly logger = new Logger(SessionsGateway.name);
   private readonly broadcastIntervalMs: number;
+  private readonly inventoryCoalesceMs: number;
   private readonly maxConnectionsPerIp: number;
   private readonly socketsByIp = new Map<string, Set<string>>();
   private readonly ipBySocketId = new Map<string, string>();
   private broadcastTimer: NodeJS.Timeout | null = null;
+  private inventoryTimer: NodeJS.Timeout | null = null;
+  private readonly pendingInventoryEvents = new Map<
+    string,
+    InventoryChangedPayload
+  >();
 
   @WebSocketServer()
   server!: Server;
@@ -92,6 +99,14 @@ export class SessionsGateway
       Number.isFinite(parsed) && parsed >= 0
         ? parsed
         : DEFAULT_BROADCAST_INTERVAL_MS;
+
+    const parsedInventoryCoalesce = Number(
+      process.env.WS_INVENTORY_COALESCE_MS,
+    );
+    this.inventoryCoalesceMs =
+      Number.isFinite(parsedInventoryCoalesce) && parsedInventoryCoalesce >= 0
+        ? parsedInventoryCoalesce
+        : DEFAULT_INVENTORY_COALESCE_MS;
 
     const parsedMaxPerIp = Number(process.env.WS_MAX_CONNECTIONS_PER_IP);
     this.maxConnectionsPerIp =
@@ -111,6 +126,11 @@ export class SessionsGateway
       clearTimeout(this.broadcastTimer);
       this.broadcastTimer = null;
     }
+    if (this.inventoryTimer) {
+      clearTimeout(this.inventoryTimer);
+      this.inventoryTimer = null;
+    }
+    this.pendingInventoryEvents.clear();
   }
 
   async handleConnection(client: Socket): Promise<void> {
@@ -274,8 +294,27 @@ export class SessionsGateway
 
   private broadcastInventoryChange(payload: InventoryChangedPayload): void {
     if (!this.server) return;
-    // Only authenticated clients receive private inventory mutation events
-    this.server.to(AUTHENTICATED_ROOM).emit('inventoryChanged', payload);
+    if (this.inventoryCoalesceMs === 0) {
+      this.server.to(AUTHENTICATED_ROOM).emit('inventoryChanged', payload);
+      return;
+    }
+
+    const dedupKey = `${payload.entity}:${payload.action}:${payload.orderId}:${payload.productId ?? ''}`;
+    this.pendingInventoryEvents.set(dedupKey, payload);
+
+    if (this.inventoryTimer) {
+      return;
+    }
+
+    this.inventoryTimer = setTimeout(() => {
+      this.inventoryTimer = null;
+      if (!this.server) return;
+      const batch = Array.from(this.pendingInventoryEvents.values());
+      this.pendingInventoryEvents.clear();
+      for (const item of batch) {
+        this.server.to(AUTHENTICATED_ROOM).emit('inventoryChanged', item);
+      }
+    }, this.inventoryCoalesceMs);
   }
 
   private async authenticateSocketOptional(

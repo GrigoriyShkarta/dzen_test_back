@@ -29,21 +29,38 @@ describe('SessionsService', () => {
   });
 
   it('supports RedisSessionsStore for multi-pod active session counting', async () => {
-    const backedSet = new Set<string>();
+    const backedZSet = new Map<string, number>();
     const mockRedis = {
-      sadd: jest.fn((_key: string, id: string) => {
-        backedSet.add(id);
-        return Promise.resolve(1);
+      zadd: jest.fn((_key: string, ...args: (string | number)[]) => {
+        for (let i = 0; i < args.length; i += 2) {
+          backedZSet.set(String(args[i + 1]), Number(args[i]));
+        }
+        return Promise.resolve(backedZSet.size);
       }),
-      srem: jest.fn((_key: string, ...ids: string[]) => {
-        ids.forEach((id) => backedSet.delete(id));
+      zrem: jest.fn((_key: string, ...ids: string[]) => {
+        ids.forEach((id) => backedZSet.delete(id));
         return Promise.resolve(ids.length);
       }),
-      scard: jest.fn(() => Promise.resolve(backedSet.size)),
+      zremrangebyscore: jest.fn(
+        (_key: string, _min: string | number, max: number) => {
+          let removed = 0;
+          for (const [id, score] of backedZSet.entries()) {
+            if (score <= max) {
+              backedZSet.delete(id);
+              removed++;
+            }
+          }
+          return Promise.resolve(removed);
+        },
+      ),
+      zcard: jest.fn(() => Promise.resolve(backedZSet.size)),
       quit: jest.fn(() => Promise.resolve('OK')),
     } as unknown as Redis;
 
-    const redisStore = new RedisSessionsStore(mockRedis, 'test:sessions');
+    const redisStore = new RedisSessionsStore(mockRedis, {
+      key: 'test:sessions',
+      heartbeatIntervalMs: 0,
+    });
     const redisService = new SessionsService(redisStore);
 
     expect(await redisService.addSession('pod1-sock1')).toBe(1);
@@ -52,6 +69,6 @@ describe('SessionsService', () => {
     expect(await redisService.removeSession('pod1-sock1')).toBe(1);
 
     await redisStore.onModuleDestroy();
-    expect(backedSet.size).toBe(0);
+    expect(backedZSet.size).toBe(0);
   });
 });
