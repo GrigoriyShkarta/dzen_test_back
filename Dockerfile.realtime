@@ -17,8 +17,7 @@ ENV SERVICE_ROLE=realtime
 ENV REALTIME_PORT=4001
 
 COPY --chown=node:node package*.json ./
-COPY --chown=node:node prisma ./prisma
-RUN npm ci --omit=dev && npx prisma generate && npm cache clean --force && chown -R node:node /app
+RUN npm ci --omit=dev && npm cache clean --force && chown -R node:node /app
 
 COPY --chown=node:node --from=builder /app/dist ./dist
 

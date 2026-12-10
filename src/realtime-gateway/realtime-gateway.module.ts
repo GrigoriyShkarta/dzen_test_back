@@ -1,17 +1,14 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { EventEmitterModule } from '@nestjs/event-emitter';
-import { AuthModule } from '../auth/auth.module';
 import { RedisEventBridgeService } from '../common/events/redis-event-bridge.service';
 import { validateEnv } from '../config/env.validation';
-import { PrismaModule } from '../database/prisma.module';
-import { HealthModule } from '../health/health.module';
 import { SessionsModule } from '../sessions/sessions.module';
+import { RealtimeHealthController } from './realtime-health.controller';
 
 /**
- * Standalone Realtime & Presence Gateway microservice module.
- * Handles WebSocket connections, active-tab presence via Redis ZSET,
- * and broadcasts inventoryChanged events received from Inventory API over Redis Pub/Sub.
+ * Standalone, database-free Realtime & Presence Gateway microservice module.
+ * Requires only Redis and JWT_ACCESS_SECRET (no PrismaModule / MySQL dependency).
  */
 @Module({
   imports: [
@@ -20,11 +17,9 @@ import { SessionsModule } from '../sessions/sessions.module';
       validate: validateEnv,
     }),
     EventEmitterModule.forRoot(),
-    PrismaModule,
-    AuthModule,
     SessionsModule,
-    HealthModule,
   ],
+  controllers: [RealtimeHealthController],
   providers: [RedisEventBridgeService],
 })
 export class RealtimeGatewayModule {}

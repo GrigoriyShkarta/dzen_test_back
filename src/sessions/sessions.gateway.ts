@@ -11,7 +11,7 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { AuthService } from '../auth/auth.service';
+import { JwtVerifierService } from '../auth/jwt-verifier.service';
 import type { AuthenticatedUser } from '../auth/types/jwt-payload';
 import {
   InventoryChangedPayload,
@@ -92,7 +92,7 @@ export class SessionsGateway
 
   constructor(
     private readonly sessionsService: SessionsService,
-    private readonly authService: AuthService,
+    private readonly jwtVerifier: JwtVerifierService,
   ) {
     const parsed = Number(process.env.WS_BROADCAST_INTERVAL_MS);
     this.broadcastIntervalMs =
@@ -204,7 +204,7 @@ export class SessionsGateway
     }
 
     try {
-      const user = await this.authService.verifyAccessToken(token);
+      const user = await this.jwtVerifier.verifyAccessToken(token);
       (client.data as AuthenticatedSocketData).user = user;
       await client.join(AUTHENTICATED_ROOM);
       return { ok: true };
@@ -331,7 +331,7 @@ export class SessionsGateway
 
     // If a token was explicitly provided, validate it strictly
     try {
-      const user = await this.authService.verifyAccessToken(token);
+      const user = await this.jwtVerifier.verifyAccessToken(token);
       (socket.data as AuthenticatedSocketData).user = user;
       next();
     } catch {

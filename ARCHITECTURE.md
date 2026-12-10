@@ -33,7 +33,7 @@ Target scenario from the assessment specification:
 The backend supports both single-process development (`SERVICE_ROLE=monolith`) and split microservice deployment in `docker-compose.yml`:
 
 - **`backend` (`Inventory API`, `SERVICE_ROLE=api`, port `4000`)**: handles REST, GraphQL, Auth (issuing `httpOnly` `access_token` + rotating `refresh_token` cookies), and MySQL persistence via Prisma. Publishes domain events (`inventory.*`) over Redis Pub/Sub via `RedisEventBridgeService`.
-- **`realtime-gateway` (`Realtime / Presence Microservice`, `SERVICE_ROLE=realtime`, port `4001`, `Dockerfile.realtime` -> `dist/realtime-main`)**: standalone NestJS process running `RealtimeGatewayModule` (Socket.IO + `@socket.io/redis-adapter` + `RedisSessionsStore` ZSET TTL), subscribing to Redis domain events and fanning them out to authenticated rooms.
+- **`realtime-gateway` (`Realtime / Presence Microservice`, `SERVICE_ROLE=realtime`, port `4001`, `Dockerfile.realtime` -> `dist/realtime-main`)**: standalone, database-free NestJS process running `RealtimeGatewayModule` (Socket.IO + `@socket.io/redis-adapter` + `RedisSessionsStore` ZSET TTL + stateless `JwtVerifierService`), requiring only Redis and `JWT_ACCESS_SECRET` with zero MySQL/Prisma dependency.
 
 ```mermaid
 flowchart LR

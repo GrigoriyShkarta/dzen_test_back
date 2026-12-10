@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AuthModule } from '../auth/auth.module';
+import { JwtVerifierModule } from '../auth/jwt-verifier.module';
 import { SessionsGateway } from './sessions.gateway';
 import { SessionsService } from './sessions.service';
 import {
@@ -11,7 +11,7 @@ import {
 } from './sessions.store';
 
 @Module({
-  imports: [AuthModule],
+  imports: [JwtVerifierModule],
   providers: [
     {
       provide: SESSIONS_STORE,

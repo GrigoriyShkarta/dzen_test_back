@@ -185,66 +185,82 @@ async function runHttpBenchmark(token, warehouseId) {
   };
 }
 
-async function runSocketBenchmark(token) {
+async function openSocketPool(token) {
   const clients = [];
   let maxObservedCount = 0;
   let broadcastFrames = 0;
   let inventoryEvents = 0;
+  let unexpectedDisconnects = 0;
+  let shuttingDown = false;
   const start = performance.now();
 
-  try {
-    await Promise.all(
-      Array.from({ length: WS_CLIENTS }, () => {
-        return new Promise((resolve, reject) => {
-          const client = io(BASE_URL, {
-            transports: ['websocket'],
-            auth: { token },
-            reconnection: false,
-          });
-          clients.push(client);
-
-          const timeout = setTimeout(
-            () => reject(new Error('WS connect timeout')),
-            10_000,
-          );
-
-          client.on('activeSessions', (payload) => {
-            broadcastFrames++;
-            if (typeof payload?.count === 'number') {
-              maxObservedCount = Math.max(maxObservedCount, payload.count);
-            }
-          });
-
-          client.on('inventoryChanged', () => {
-            inventoryEvents++;
-          });
-
-          client.once('connect', () => {
-            clearTimeout(timeout);
-            resolve(undefined);
-          });
-          client.once('connect_error', (err) => {
-            clearTimeout(timeout);
-            reject(err);
-          });
+  await Promise.all(
+    Array.from({ length: WS_CLIENTS }, () => {
+      return new Promise((resolve, reject) => {
+        const client = io(BASE_URL, {
+          transports: ['websocket'],
+          auth: { token },
+          reconnection: false,
         });
-      }),
-    );
+        clients.push(client);
 
-    // Wait coalescing window (150ms) + buffer for global presence broadcast
-    await new Promise((r) => setTimeout(r, 350));
-    const connectElapsedMs = Number((performance.now() - start).toFixed(1));
+        const timeout = setTimeout(
+          () => reject(new Error('WS connect timeout')),
+          10_000,
+        );
 
-    return {
-      wsClients: WS_CLIENTS,
-      connectElapsedMs,
-      maxObservedCount,
-      broadcastFrames,
-      inventoryEvents,
-    };
-  } finally {
-    clients.forEach((c) => c.disconnect());
-  }
+        client.on('activeSessions', (payload) => {
+          broadcastFrames++;
+          if (typeof payload?.count === 'number') {
+            maxObservedCount = Math.max(maxObservedCount, payload.count);
+          }
+        });
+
+        client.on('inventoryChanged', () => {
+          inventoryEvents++;
+        });
+
+        client.on('disconnect', () => {
+          if (!shuttingDown) {
+            unexpectedDisconnects++;
+          }
+        });
+
+        client.once('connect', () => {
+          clearTimeout(timeout);
+          resolve(undefined);
+        });
+        client.once('connect_error', (err) => {
+          clearTimeout(timeout);
+          reject(err);
+        });
+      });
+    }),
+  );
+
+  const connectElapsedMs = Number((performance.now() - start).toFixed(1));
+
+  return {
+    async closeAndCollect() {
+      // Wait coalescing window + buffer for final presence/inventory frames
+      await new Promise((r) => setTimeout(r, 350));
+      const holdDurationSec = Number(
+        ((performance.now() - start) / 1000).toFixed(2),
+      );
+      shuttingDown = true;
+      clients.forEach((c) => c.disconnect());
+
+      return {
+        wsClients: WS_CLIENTS,
+        connectElapsedMs,
+        holdDurationSec,
+        maxObservedCount,
+        broadcastFrames,
+        inventoryEvents,
+        unexpectedDisconnects,
+      };
+    },
+  };
 }
 
 async function main() {
@@ -254,14 +270,20 @@ async function main() {
   const token = await login();
   const warehouseId = await getFirstWarehouseId(token);
 
-  const [httpStats, wsStats] = await Promise.all([
-    runHttpBenchmark(token, warehouseId),
-    runSocketBenchmark(token),
-  ]);
+  // Open WebSocket pool BEFORE HTTP traffic and keep all connections alive
+  // for the entire duration of the HTTP/soak benchmark.
+  const wsPool = await openSocketPool(token);
+  let httpStats;
+  let wsStats;
+  try {
+    httpStats = await runHttpBenchmark(token, warehouseId);
+  } finally {
+    wsStats = await wsPool.closeAndCollect();
+  }
 
   console.log('\n--- HTTP Benchmark (Read + Write Mix) ---');
   console.table(httpStats);
-  console.log('\n--- Socket.IO Presence & Event Benchmark ---');
+  console.log('\n--- Socket.IO Presence & Event Benchmark (Sustained) ---');
   console.table(wsStats);
 
   const sloFailures = [];
@@ -276,6 +298,11 @@ async function main() {
   if (wsStats.maxObservedCount < WS_CLIENTS) {
     sloFailures.push(
       `maxObservedCount ${wsStats.maxObservedCount} < ${WS_CLIENTS}`,
+    );
+  }
+  if (wsStats.unexpectedDisconnects > 0) {
+    sloFailures.push(
+      `unexpectedDisconnects ${wsStats.unexpectedDisconnects} > 0`,
     );
   }
 

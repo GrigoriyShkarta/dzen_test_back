@@ -71,15 +71,12 @@ services:
     container_name: dzen_realtime_gateway
     restart: unless-stopped
     depends_on:
-      mysql:
-        condition: service_healthy
       redis:
         condition: service_healthy
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       SERVICE_ROLE: realtime
       REALTIME_PORT: 4001
-      DATABASE_URL: mysql://${MYSQL_USER:-dzen_user}:${MYSQL_PASSWORD:-dzen_password}@mysql:3306/${MYSQL_DATABASE:-dzen_inventory}
       REDIS_URL: redis://redis:6379
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET must be set}

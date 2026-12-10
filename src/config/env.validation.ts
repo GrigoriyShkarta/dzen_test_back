@@ -28,6 +28,10 @@ export class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  SERVICE_ROLE?: string;
+
+  @IsOptional()
+  @IsString()
   DATABASE_URL?: string;
 
   @IsOptional()
@@ -106,8 +110,12 @@ export function validateEnv(
     throw new Error(`Environment validation failed: ${errors.toString()}`);
   }
 
+  const isRealtimeOnly =
+    (validatedConfig.SERVICE_ROLE ?? '').trim().toLowerCase() === 'realtime';
+
   if (
     validatedConfig.NODE_ENV !== NodeEnvironment.Test &&
+    !isRealtimeOnly &&
     !validatedConfig.DATABASE_URL
   ) {
     throw new Error(
