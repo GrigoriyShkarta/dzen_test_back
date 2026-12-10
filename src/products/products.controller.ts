@@ -10,11 +10,16 @@ import {
   Post,
   Query,
   Res,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
   ApiCreatedResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -23,6 +28,12 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { DeleteResultDto } from '../common/dto/common.dto';
+import {
+  CloudinaryService,
+  MAX_PRODUCT_IMAGE_BYTES,
+  type UploadedImageFile,
+  type UploadedImageResult,
+} from './cloudinary.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import {
   ProductDto,
@@ -35,7 +46,10 @@ import { ProductsService } from './products.service';
 @ApiBearerAuth()
 @Controller('products')
 export class ProductsController {
-  constructor(private readonly productsService: ProductsService) {}
+  constructor(
+    private readonly productsService: ProductsService,
+    private readonly cloudinaryService: CloudinaryService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -59,6 +73,33 @@ export class ProductsController {
   @ApiOkResponse({ type: ProductTypesResponseDto })
   getTypes(): Promise<ProductTypesResponseDto> {
     return this.productsService.getTypes();
+  }
+
+  @Post('upload-image')
+  @HttpCode(HttpStatus.CREATED)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_PRODUCT_IMAGE_BYTES },
+    }),
+  )
+  @ApiOperation({
+    summary: 'Upload a product image (JPEG/PNG/WebP, max 5 MB) to Cloudinary',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary' },
+      },
+      required: ['file'],
+    },
+  })
+  @ApiBadRequestResponse({ description: 'Invalid image file or format' })
+  uploadImage(
+    @UploadedFile() file?: UploadedImageFile,
+  ): Promise<UploadedImageResult> {
+    return this.cloudinaryService.uploadProductImage(file);
   }
 
   @Post()

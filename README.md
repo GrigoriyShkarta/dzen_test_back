@@ -9,7 +9,7 @@ Modular monolith backend built with **NestJS 11**, **TypeScript (strict mode)**,
 - `src/common/` — Centralized `HttpExceptionFilter`, security headers middleware, domain events (`EventEmitter2`), and shared Swagger DTOs.
 - `src/auth/` — JWT authentication (`scrypt` + `timingSafeEqual`), access token + `httpOnly` refresh cookie rotation with reuse detection, profile update, and password change.
 - `src/orders/` — REST endpoints for orders, decimal-safe total aggregation (`Prisma.Decimal`), optional DB pagination (`?page=&limit=`), and transactional cascade deletion.
-- `src/products/` — REST endpoints for products, database-level type/specification/search filtering, and distinct filter values.
+- `src/products/` — REST endpoints for products, database-level type/specification/search filtering, distinct filter values, and `CloudinaryService` (signed image uploads with magic-byte validation and 5 MB limit).
 - `src/analytics/` — Aggregated KPI and time-series inventory analytics (REST + GraphQL).
 - `src/warehouses/` — Warehouse locations and per-warehouse order/product rollups (REST + GraphQL).
 - `src/graphql/` — Code-first Apollo GraphQL schema (`POST /api/graphql`) for `analytics` and `warehouses`.
@@ -48,6 +48,14 @@ JWT_REFRESH_SECRET="change-me-dev-refresh-secret-min-16"
 JWT_ACCESS_EXPIRES_IN="15m"
 JWT_REFRESH_EXPIRES_IN="7d"
 COOKIE_SECURE="false"
+COOKIE_SAME_SITE="lax" # Use "none" with COOKIE_SECURE="true" for cross-domain deployments (e.g. Vercel + Render)
+
+# Optional: Cloudinary credentials for product image uploads (POST /api/products/upload-image)
+# CLOUDINARY_URL="cloudinary://<api_key>:<api_secret>@<cloud_name>"
+# CLOUDINARY_CLOUD_NAME=""
+# CLOUDINARY_API_KEY=""
+# CLOUDINARY_API_SECRET=""
+# CLOUDINARY_FOLDER="inventory-products"
 ```
 
 > In `NODE_ENV=production`, `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` must be explicitly configured (min 16 chars, distinct, and not placeholder `dev-only-*`/`local-dev-*`/`change-me-*` values) or startup fails immediately.
@@ -63,25 +71,26 @@ Swagger UI is available at `http://localhost:4000/api/docs` (in non-production o
 | `POST` | `/api/auth/refresh` | Rotate `httpOnly` refresh cookie and issue new access token |
 | `POST` | `/api/auth/logout` | Revoke refresh token and clear cookie |
 | `GET` / `PATCH` | `/api/auth/me` | Get or update authenticated user profile |
-| `POST` | `/api/auth/change-password` | Change password and revoke existing refresh tokens |
+| `PATCH` | `/api/auth/password` | Change password and revoke existing refresh tokens |
 | `GET` | `/api/orders` | List orders (`?search=&page=&limit=`) with `productsCount` & `totals` |
 | `GET` | `/api/orders/:id` | Get order details and associated products |
 | `POST` | `/api/orders` | Create an order |
 | `DELETE` | `/api/orders/:id` | Delete an order and cascade its products transactionally |
 | `GET` | `/api/products` | List products (`?type=&specification=&search=&page=&limit=`) |
 | `GET` | `/api/products/types` | List distinct `types` and `specifications` |
+| `POST` | `/api/products/upload-image` | Upload a product image (`multipart/form-data`, JPEG/PNG/WebP ≤ 5 MB) to Cloudinary |
 | `POST` | `/api/products` | Create a product attached to an order |
 | `DELETE` | `/api/products/:id` | Delete a product |
-| `GET` | `/api/analytics` | Inventory KPI & chart analytics |
+| `GET` | `/api/analytics/summary` | Inventory KPI & chart analytics |
 | `GET` | `/api/warehouses` | Warehouse list with order/product aggregates |
-| `POST` | `/api/graphql` | Apollo GraphQL endpoint (`analytics`, `warehouses`) |
+| `POST` | `/api/graphql` | Apollo GraphQL endpoint (`analyticsSummary`, `warehouses`) |
 | `GET` | `/api/health` | Health and database readiness check |
 
 ### Socket.IO Events
 
 - Server → All connected tabs (including `/login`): `activeSessions` → `{ "count": number }`
 - Server → Authenticated room only: `inventoryChanged` → `{ entity, action, orderId, productId?, timestamp }`
-- Client → Server: `auth:refresh` (`{ token }`) to authenticate/refresh JWT over an existing socket without reconnecting, and `auth:logout` to leave the authenticated room while keeping presence active.
+- Client → Server: `sessions:sync` to immediately fetch the authoritative active-tab count, `auth:refresh` (`{ token }`) to authenticate/refresh JWT over an existing socket without reconnecting, and `auth:logout` to leave the authenticated room while keeping presence active.
 
 ## Local Development
 
