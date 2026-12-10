@@ -57,6 +57,10 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   COOKIE_SECURE?: string;
+
+  @IsOptional()
+  @IsString()
+  COOKIE_SAME_SITE?: string;
 }
 
 export function validateEnv(

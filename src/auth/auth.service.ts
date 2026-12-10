@@ -50,6 +50,7 @@ export class AuthService {
   private readonly refreshTtlMs: number;
   private readonly refreshTtlSeconds: number;
   private readonly cookieSecure: boolean;
+  private readonly cookieSameSite: 'lax' | 'strict' | 'none';
 
   constructor(
     private readonly prisma: PrismaService,
@@ -92,11 +93,24 @@ export class AuthService {
     );
     this.refreshTtlSeconds = Math.max(1, Math.floor(this.refreshTtlMs / 1000));
 
+    const cookieSameSiteRaw = this.configService
+      .get<string>('COOKIE_SAME_SITE')
+      ?.trim()
+      .toLowerCase();
+    this.cookieSameSite =
+      cookieSameSiteRaw === 'none' ||
+      cookieSameSiteRaw === 'strict' ||
+      cookieSameSiteRaw === 'lax'
+        ? cookieSameSiteRaw
+        : 'lax';
+
     const cookieSecureRaw = this.configService.get<string>('COOKIE_SECURE');
     this.cookieSecure =
-      cookieSecureRaw !== undefined
-        ? cookieSecureRaw.toLowerCase() === 'true'
-        : nodeEnv === NodeEnvironment.Production;
+      this.cookieSameSite === 'none'
+        ? true
+        : cookieSecureRaw !== undefined
+          ? cookieSecureRaw.toLowerCase() === 'true'
+          : nodeEnv === NodeEnvironment.Production;
   }
 
   async register(dto: RegisterDto): Promise<AuthTokensResult> {
@@ -487,7 +501,7 @@ export class AuthService {
   getRefreshCookieOptions(expiresAt?: Date): CookieOptions {
     const base: CookieOptions = {
       httpOnly: true,
-      sameSite: 'lax',
+      sameSite: this.cookieSameSite,
       secure: this.cookieSecure,
       path: REFRESH_COOKIE_PATH,
     };
