@@ -11,6 +11,7 @@ import {
   AuthResponseDto,
   AuthUserDto,
 } from '../src/auth/dto/auth-response.dto';
+import { WarehouseDto } from '../src/warehouses/dto/warehouse-response.dto';
 import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter';
 import { securityHeadersMiddleware } from '../src/common/middleware/security-headers.middleware';
 import { PrismaService } from '../src/database/prisma.service';
@@ -158,6 +159,27 @@ function createInMemoryPrismaMock(): Partial<PrismaService> {
     $queryRaw: jest.fn().mockResolvedValue([{ '1': 1 }]),
     $connect: jest.fn().mockResolvedValue(undefined),
     $disconnect: jest.fn().mockResolvedValue(undefined),
+    warehouse: {
+      findMany: jest.fn(() =>
+        Promise.resolve([
+          {
+            id: 1,
+            name: 'Киев — Центральный хаб',
+            city: 'Киев',
+            address: 'пр. Степана Бандеры, 21',
+            latitude: 50.4501,
+            longitude: 30.5234,
+            orders: orders.map((o) => ({
+              id: o.id,
+              products: products.filter((p) => p.orderId === o.id),
+            })),
+          },
+        ]),
+      ),
+      findUnique: jest.fn(({ where }: { where: { id: number } }) =>
+        Promise.resolve(where.id === 1 ? { id: 1 } : null),
+      ),
+    },
     user: {
       findUnique: jest.fn(
         ({ where }: { where: { id?: number; email?: string } }) => {
@@ -718,6 +740,27 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
     expect(summary.ordersByMonth).toHaveLength(2);
   });
 
+  it('GET /api/warehouses requires auth and returns warehouses with totals', async () => {
+    await request(app.getHttpServer()).get('/api/warehouses').expect(401);
+
+    const res = await request(app.getHttpServer())
+      .get('/api/warehouses')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    const warehouses = res.body as WarehouseDto[];
+    expect(warehouses).toHaveLength(1);
+    expect(warehouses[0]).toEqual(
+      expect.objectContaining({
+        id: 1,
+        city: 'Киев',
+        ordersCount: 2,
+        productsCount: 2,
+        totals: { usd: 150.5, uah: 3900.25 },
+      }),
+    );
+  });
+
   it('GET /api/orders returns orders with counts and currency totals', async () => {
     const res = await request(app.getHttpServer())
       .get('/api/orders')
@@ -786,10 +829,20 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
       .send({ title: '' })
       .expect(400);
 
+    await request(app.getHttpServer())
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ title: 'Order without warehouse' })
+      .expect(400);
+
     const createdRes = await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${accessToken}`)
-      .send({ title: 'Order 3', description: 'Created in test' })
+      .send({
+        title: 'Order 3',
+        description: 'Created in test',
+        warehouseId: 1,
+      })
       .expect(201);
 
     const created = createdRes.body as OrderSummaryDto;
@@ -896,7 +949,7 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
     const createdRes = await request(app.getHttpServer())
       .post('/api/orders')
       .set('Authorization', `Bearer ${accessToken}`)
-      .send({ title: 'EDA Order' })
+      .send({ title: 'EDA Order', warehouseId: 1 })
       .expect(201);
 
     const created = createdRes.body as OrderSummaryDto;

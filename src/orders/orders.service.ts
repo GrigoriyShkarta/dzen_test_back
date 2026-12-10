@@ -149,11 +149,20 @@ export class OrdersService {
   }
 
   async create(dto: CreateOrderDto): Promise<OrderSummaryDto> {
+    const warehouse = await this.prisma.warehouse.findUnique({
+      where: { id: dto.warehouseId },
+      select: { id: true },
+    });
+    if (!warehouse) {
+      throw new NotFoundException(`Warehouse #${dto.warehouseId} not found`);
+    }
+
     const order = await this.prisma.order.create({
       data: {
         title: dto.title.trim(),
         description: dto.description?.trim() || null,
         date: dto.date ? new Date(dto.date) : new Date(),
+        warehouseId: dto.warehouseId,
       },
     });
 

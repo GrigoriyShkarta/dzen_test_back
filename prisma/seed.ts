@@ -17,6 +17,44 @@ function hashPasswordSync(password: string): string {
   return `${saltHex}:${derivedHex}`;
 }
 
+const DEFAULT_WAREHOUSES = [
+  {
+    name: 'Киев — Центральный хаб',
+    city: 'Киев',
+    address: 'пр. Степана Бандеры, 21',
+    latitude: 50.4501,
+    longitude: 30.5234,
+  },
+  {
+    name: 'Львов — Западный склад',
+    city: 'Львов',
+    address: 'ул. Городоцкая, 174',
+    latitude: 49.8397,
+    longitude: 24.0297,
+  },
+  {
+    name: 'Одесса — Портовый терминал',
+    city: 'Одесса',
+    address: 'ул. Балковская, 120',
+    latitude: 46.4825,
+    longitude: 30.7233,
+  },
+  {
+    name: 'Днепр — Логистический центр',
+    city: 'Днепр',
+    address: 'Запорожское шоссе, 37',
+    latitude: 48.4647,
+    longitude: 35.0462,
+  },
+  {
+    name: 'Харьков — Восточный склад',
+    city: 'Харьков',
+    address: 'пр. Гагарина, 181',
+    latitude: 49.9935,
+    longitude: 36.2304,
+  },
+];
+
 async function seed(): Promise<void> {
   await prisma.user.upsert({
     where: { email: 'demo@inventory.local' },
@@ -28,6 +66,44 @@ async function seed(): Promise<void> {
     },
     update: {},
   });
+
+  const seededWarehouses: Array<{ id: number }> = [];
+  for (const warehouse of DEFAULT_WAREHOUSES) {
+    const record = await prisma.warehouse.upsert({
+      where: {
+        name_city: {
+          name: warehouse.name,
+          city: warehouse.city,
+        },
+      },
+      create: warehouse,
+      update: {},
+      select: { id: true },
+    });
+    seededWarehouses.push(record);
+  }
+
+  const unassignedOrders = await prisma.order.findMany({
+    where: { warehouseId: null },
+    select: { id: true },
+    orderBy: { id: 'asc' },
+  });
+
+  if (unassignedOrders.length > 0 && seededWarehouses.length > 0) {
+    await prisma.$transaction(
+      unassignedOrders.map((order, index) =>
+        prisma.order.update({
+          where: { id: order.id },
+          data: {
+            warehouseId: seededWarehouses[index % seededWarehouses.length].id,
+          },
+        }),
+      ),
+    );
+    console.log(
+      `Assigned warehouses to ${unassignedOrders.length} existing orders.`,
+    );
+  }
 
   const existingCount = await prisma.order.count();
   if (existingCount > 0) {

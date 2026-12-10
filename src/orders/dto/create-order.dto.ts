@@ -1,10 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsDateString,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   MaxLength,
+  Min,
 } from 'class-validator';
 
 export class CreateOrderDto {
@@ -33,4 +35,12 @@ export class CreateOrderDto {
   @IsOptional()
   @IsDateString()
   date?: string;
+
+  @ApiProperty({
+    example: 1,
+    description: 'Warehouse ID where this order is stored',
+  })
+  @IsInt()
+  @Min(1)
+  warehouseId!: number;
 }

@@ -12,6 +12,7 @@ import { HealthModule } from './health/health.module';
 import { OrdersModule } from './orders/orders.module';
 import { ProductsModule } from './products/products.module';
 import { SessionsModule } from './sessions/sessions.module';
+import { WarehousesModule } from './warehouses/warehouses.module';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { SessionsModule } from './sessions/sessions.module';
     OrdersModule,
     ProductsModule,
     SessionsModule,
+    WarehousesModule,
     HealthModule,
   ],
   providers: [
