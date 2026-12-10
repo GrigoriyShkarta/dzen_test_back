@@ -34,29 +34,7 @@ Modular monolith backend built with **NestJS 11**, **TypeScript (strict mode)**,
 
 ## Environment Variables
 
-Copy `.env.example` to `.env`:
-
-```env
-NODE_ENV=development
-PORT=4000
-DATABASE_URL="mysql://dzen_user:dzen_password@localhost:3306/dzen_inventory"
-# Optional: enables @socket.io/redis-adapter + RedisSessionsStore for horizontal scaling
-# REDIS_URL="redis://localhost:6379"
-CORS_ORIGINS="http://localhost:3000"
-JWT_ACCESS_SECRET="change-me-dev-access-secret-min-16"
-JWT_REFRESH_SECRET="change-me-dev-refresh-secret-min-16"
-JWT_ACCESS_EXPIRES_IN="15m"
-JWT_REFRESH_EXPIRES_IN="7d"
-COOKIE_SECURE="false"
-COOKIE_SAME_SITE="lax" # Use "none" with COOKIE_SECURE="true" for cross-domain deployments (e.g. Vercel + Render)
-
-# Optional: Cloudinary credentials for product image uploads (POST /api/products/upload-image)
-# CLOUDINARY_URL="cloudinary://<api_key>:<api_secret>@<cloud_name>"
-# CLOUDINARY_CLOUD_NAME=""
-# CLOUDINARY_API_KEY=""
-# CLOUDINARY_API_SECRET=""
-# CLOUDINARY_FOLDER="inventory-products"
-```
+Copy `.env.example` to `.env`
 
 > In `NODE_ENV=production`, `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` must be explicitly configured (min 16 chars, distinct, and not placeholder `dev-only-*`/`local-dev-*`/`change-me-*` values) or startup fails immediately.
 
