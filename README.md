@@ -20,7 +20,7 @@ Modular monolith backend built with **NestJS 11**, **TypeScript (strict mode)**,
 
 - Prisma schema: [`prisma/schema.prisma`](prisma/schema.prisma)
 - Migrations: [`prisma/migrations/`](prisma/migrations/)
-- MySQL Workbench-compatible SQL DDL (all 6 tables, synchronized with Prisma): [`database/schema.sql`](database/schema.sql)
+- MySQL Workbench-compatible SQL DDL (all 6 tables, synchronized with Prisma — open via *File → Import → Reverse Engineer MySQL Create Script*): [`database/schema.sql`](database/schema.sql)
 - Idempotent seed script (creates demo user `demo@inventory.local` / `Demo1234!`): [`prisma/seed.ts`](prisma/seed.ts)
 
 ### Entities (6 tables)
