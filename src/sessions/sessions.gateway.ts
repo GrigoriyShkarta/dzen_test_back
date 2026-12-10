@@ -1,9 +1,12 @@
 import { Logger, OnModuleDestroy } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import {
+  ConnectedSocket,
+  MessageBody,
   OnGatewayConnection,
   OnGatewayDisconnect,
   OnGatewayInit,
+  SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
@@ -29,9 +32,14 @@ interface AuthenticatedSocketData {
   user?: AuthenticatedUser;
 }
 
+interface AuthRefreshPayload {
+  token?: string;
+}
+
 const DEFAULT_BROADCAST_INTERVAL_MS = 150;
 const DEFAULT_MAX_CONNECTIONS_PER_IP = 30;
 const MAX_WS_PAYLOAD_BYTES = 16 * 1024;
+const AUTHENTICATED_ROOM = 'authenticated';
 
 function extractSocketToken(client: Socket): string | null {
   const auth = client.handshake?.auth as Record<string, unknown> | undefined;
@@ -94,7 +102,7 @@ export class SessionsGateway
 
   afterInit(server: Server): void {
     server.use((socket, next) => {
-      void this.authenticateSocket(socket, next);
+      void this.authenticateSocketOptional(socket, next);
     });
   }
 
@@ -105,16 +113,7 @@ export class SessionsGateway
     }
   }
 
-  handleConnection(client: Socket): void {
-    const data = client.data as AuthenticatedSocketData;
-    if (!data?.user) {
-      this.logger.warn(
-        `Rejected unauthenticated WebSocket connection ${client.id}`,
-      );
-      client.disconnect(true);
-      return;
-    }
-
+  async handleConnection(client: Socket): Promise<void> {
     const clientIp = client.handshake?.address || 'unknown';
     let ipSet = this.socketsByIp.get(clientIp);
     if (!ipSet) {
@@ -133,15 +132,22 @@ export class SessionsGateway
     ipSet.add(client.id);
     this.ipBySocketId.set(client.id, clientIp);
 
-    const count = this.sessionsService.addSession(client.id);
-    this.logger.debug(`Socket connected: ${client.id} (active=${count})`);
+    const data = client.data as AuthenticatedSocketData;
+    if (data?.user) {
+      await client.join(AUTHENTICATED_ROOM);
+    }
+
+    const count = await this.sessionsService.addSession(client.id);
+    this.logger.debug(
+      `Socket connected: ${client.id} (auth=${Boolean(data?.user)}, active=${count})`,
+    );
     // Send authoritative count immediately to the newly connected tab
     client.emit('activeSessions', { count } satisfies ActiveSessionsPayload);
     // Coalesce global broadcasts to avoid O(N^2) storms during traffic bursts
     this.scheduleCountBroadcast();
   }
 
-  handleDisconnect(client: Socket): void {
+  async handleDisconnect(client: Socket): Promise<void> {
     const trackedIp = this.ipBySocketId.get(client.id);
     if (!trackedIp) {
       return;
@@ -156,11 +162,56 @@ export class SessionsGateway
       }
     }
 
-    this.sessionsService.removeSession(client.id);
-    this.logger.debug(
-      `Socket disconnected: ${client.id} (active=${this.sessionsService.getActiveCount()})`,
-    );
+    const count = await this.sessionsService.removeSession(client.id);
+    this.logger.debug(`Socket disconnected: ${client.id} (active=${count})`);
     this.scheduleCountBroadcast();
+  }
+
+  /**
+   * Allows clients to authenticate or refresh their JWT over an already-open
+   * Socket.IO connection without disconnecting/reconnecting (prevents presence flicker).
+   */
+  @SubscribeMessage('auth:refresh')
+  async handleAuthRefresh(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: AuthRefreshPayload,
+  ): Promise<{ ok: boolean }> {
+    const token = typeof body?.token === 'string' ? body.token.trim() : '';
+    if (!token) {
+      (client.data as AuthenticatedSocketData).user = undefined;
+      await client.leave(AUTHENTICATED_ROOM);
+      return { ok: false };
+    }
+
+    try {
+      const user = await this.authService.verifyAccessToken(token);
+      (client.data as AuthenticatedSocketData).user = user;
+      await client.join(AUTHENTICATED_ROOM);
+      return { ok: true };
+    } catch {
+      (client.data as AuthenticatedSocketData).user = undefined;
+      await client.leave(AUTHENTICATED_ROOM);
+      return { ok: false };
+    }
+  }
+
+  @SubscribeMessage('auth:logout')
+  async handleAuthLogout(
+    @ConnectedSocket() client: Socket,
+  ): Promise<{ ok: boolean }> {
+    (client.data as AuthenticatedSocketData).user = undefined;
+    await client.leave(AUTHENTICATED_ROOM);
+    return { ok: true };
+  }
+
+  @SubscribeMessage('sessions:sync')
+  async handleSessionsSync(
+    @ConnectedSocket() client: Socket,
+  ): Promise<ActiveSessionsPayload> {
+    const count = await this.sessionsService.getActiveCount();
+    const payload: ActiveSessionsPayload = { count };
+    client.emit('activeSessions', payload);
+    return payload;
   }
 
   @OnEvent(InventoryEventNames.ORDER_CREATED)
@@ -213,28 +264,33 @@ export class SessionsGateway
     this.broadcastTimer = setTimeout(() => {
       this.broadcastTimer = null;
       if (!this.server) return;
-      const payload: ActiveSessionsPayload = {
-        count: this.sessionsService.getActiveCount(),
-      };
-      this.server.emit('activeSessions', payload);
+      void this.sessionsService.getActiveCount().then((count) => {
+        if (!this.server) return;
+        const payload: ActiveSessionsPayload = { count };
+        this.server.emit('activeSessions', payload);
+      });
     }, this.broadcastIntervalMs);
   }
 
   private broadcastInventoryChange(payload: InventoryChangedPayload): void {
     if (!this.server) return;
-    this.server.emit('inventoryChanged', payload);
+    // Only authenticated clients receive private inventory mutation events
+    this.server.to(AUTHENTICATED_ROOM).emit('inventoryChanged', payload);
   }
 
-  private async authenticateSocket(
+  private async authenticateSocketOptional(
     socket: Socket,
     next: (err?: Error) => void,
   ): Promise<void> {
     const token = extractSocketToken(socket);
+    // Allow anonymous connections for public active-tabs presence counter (e.g. /login)
     if (!token) {
-      next(new Error('Unauthorized'));
+      (socket.data as AuthenticatedSocketData).user = undefined;
+      next();
       return;
     }
 
+    // If a token was explicitly provided, validate it strictly
     try {
       const user = await this.authService.verifyAccessToken(token);
       (socket.data as AuthenticatedSocketData).user = user;

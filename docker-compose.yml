@@ -4,10 +4,10 @@ services:
     container_name: dzen_mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: root_password
-      MYSQL_DATABASE: dzen_inventory
-      MYSQL_USER: dzen_user
-      MYSQL_PASSWORD: dzen_password
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_password}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-dzen_inventory}
+      MYSQL_USER: ${MYSQL_USER:-dzen_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-dzen_password}
     ports:
       - '3306:3306'
     volumes:
@@ -18,6 +18,18 @@ services:
       timeout: 5s
       retries: 15
 
+  redis:
+    image: redis:7-alpine
+    container_name: dzen_redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   backend:
     build:
       context: .
@@ -27,13 +39,16 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
-      NODE_ENV: production
+      NODE_ENV: ${NODE_ENV:-production}
       PORT: 4000
-      DATABASE_URL: mysql://dzen_user:dzen_password@mysql:3306/dzen_inventory
-      CORS_ORIGINS: http://localhost:3000
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-dev-jwt-access-secret-change-me}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-local-dev-jwt-refresh-secret-change-me}
+      DATABASE_URL: mysql://${MYSQL_USER:-dzen_user}:${MYSQL_PASSWORD:-dzen_password}@mysql:3306/${MYSQL_DATABASE:-dzen_inventory}
+      REDIS_URL: redis://redis:6379
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET must be set}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET must be set}
       JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
       JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
@@ -41,7 +56,6 @@ services:
       - '4000:4000'
     command: >
       sh -c "npx prisma migrate deploy &&
-             node dist-seed/seed.js &&
              node dist/main"
     healthcheck:
       test: ['CMD', 'node', '-e', "fetch('http://localhost:4000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]

@@ -32,6 +32,10 @@ export class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  REDIS_URL?: string;
+
+  @IsOptional()
+  @IsString()
   CORS_ORIGINS: string = 'http://localhost:3000';
 
   @IsOptional()
@@ -98,6 +102,17 @@ export function validateEnv(
     if (accessSecret === refreshSecret) {
       throw new Error(
         'Environment validation failed: JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct.',
+      );
+    }
+    const forbiddenPrefixes = ['dev-only-', 'local-dev-', 'change-me-'];
+    if (
+      forbiddenPrefixes.some(
+        (prefix) =>
+          accessSecret.startsWith(prefix) || refreshSecret.startsWith(prefix),
+      )
+    ) {
+      throw new Error(
+        'Environment validation failed: placeholder JWT secrets are not allowed in production.',
       );
     }
   }

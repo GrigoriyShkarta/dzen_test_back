@@ -860,10 +860,11 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
       .expect(404);
   });
 
-  it('rejects unauthenticated Socket.IO connections', async () => {
+  it('rejects Socket.IO connections with an invalid JWT token', async () => {
     const unauthorizedClient = io(baseUrl, {
       transports: ['websocket'],
       reconnection: false,
+      auth: { token: 'invalid.jwt.token' },
     });
 
     const errorMessage = await new Promise<string>((resolve, reject) => {
@@ -875,7 +876,7 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
 
       unauthorizedClient.on('connect', () => {
         clearTimeout(timeout);
-        reject(new Error('Unauthorized socket should not connect'));
+        reject(new Error('Socket with invalid token should not connect'));
       });
 
       unauthorizedClient.on('connect_error', (err: Error) => {
@@ -886,6 +887,43 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
 
     expect(errorMessage).toBe('Unauthorized');
     unauthorizedClient.disconnect();
+  });
+
+  it('allows anonymous Socket.IO presence for activeSessions and upgrades via auth:refresh without reconnect', async () => {
+    const anonClient = io(baseUrl, {
+      transports: ['websocket'],
+      reconnection: false,
+    });
+
+    const initialCount = await new Promise<number>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        reject(new Error('Timed out waiting for anonymous activeSessions'));
+      }, 3000);
+
+      anonClient.once('activeSessions', (payload: { count: number }) => {
+        clearTimeout(timeout);
+        resolve(payload.count);
+      });
+    });
+
+    expect(initialCount).toBeGreaterThanOrEqual(1);
+
+    const refreshAck = await new Promise<{ ok: boolean }>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        reject(new Error('Timed out waiting for auth:refresh ack'));
+      }, 3000);
+      anonClient.emit(
+        'auth:refresh',
+        { token: accessToken },
+        (ack: { ok: boolean }) => {
+          clearTimeout(timeout);
+          resolve(ack);
+        },
+      );
+    });
+
+    expect(refreshAck).toEqual({ ok: true });
+    anonClient.disconnect();
   });
 
   it('broadcasts activeSessions count via Socket.IO across connections', async () => {

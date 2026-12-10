@@ -17,19 +17,19 @@ export class SessionsService {
     this.store = store ?? new InMemorySessionsStore();
   }
 
-  addSession(socketId: string): number {
-    return this.store.add(socketId);
+  async addSession(socketId: string): Promise<number> {
+    return await this.store.add(socketId);
   }
 
-  removeSession(socketId: string): number {
-    return this.store.remove(socketId);
+  async removeSession(socketId: string): Promise<number> {
+    return await this.store.remove(socketId);
   }
 
-  getActiveCount(): number {
-    return this.store.count();
+  async getActiveCount(): Promise<number> {
+    return await this.store.count();
   }
 
-  clear(): void {
-    this.store.clear();
+  async clear(): Promise<void> {
+    await this.store.clear();
   }
 }

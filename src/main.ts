@@ -10,6 +10,7 @@ import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { securityHeadersMiddleware } from './common/middleware/security-headers.middleware';
 import { NodeEnvironment, parseCorsOrigins } from './config/env.validation';
+import { RedisIoAdapter } from './sessions/redis-io.adapter';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -47,6 +48,13 @@ async function bootstrap(): Promise<void> {
   );
   app.useGlobalFilters(new HttpExceptionFilter());
   app.enableShutdownHooks();
+
+  const redisUrl = configService.get<string>('REDIS_URL')?.trim();
+  if (redisUrl) {
+    const redisIoAdapter = new RedisIoAdapter(app, redisUrl);
+    await redisIoAdapter.connectToRedis();
+    app.useWebSocketAdapter(redisIoAdapter);
+  }
 
   const enableSwagger =
     nodeEnv !== NodeEnvironment.Production ||

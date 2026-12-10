@@ -56,12 +56,25 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
   ) {
-    this.accessSecret =
-      this.configService.get<string>('JWT_ACCESS_SECRET')?.trim() ||
-      DEV_JWT_ACCESS_SECRET;
-    this.refreshSecret =
-      this.configService.get<string>('JWT_REFRESH_SECRET')?.trim() ||
-      DEV_JWT_REFRESH_SECRET;
+    const nodeEnv = this.configService.get<NodeEnvironment>('NODE_ENV');
+    const configuredAccessSecret = this.configService
+      .get<string>('JWT_ACCESS_SECRET')
+      ?.trim();
+    const configuredRefreshSecret = this.configService
+      .get<string>('JWT_REFRESH_SECRET')
+      ?.trim();
+
+    if (
+      nodeEnv === NodeEnvironment.Production &&
+      (!configuredAccessSecret || !configuredRefreshSecret)
+    ) {
+      throw new Error(
+        'Fatal: JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be explicitly configured in production.',
+      );
+    }
+
+    this.accessSecret = configuredAccessSecret || DEV_JWT_ACCESS_SECRET;
+    this.refreshSecret = configuredRefreshSecret || DEV_JWT_REFRESH_SECRET;
 
     const accessExpiresRaw =
       this.configService.get<string>('JWT_ACCESS_EXPIRES_IN') ?? '15m';
@@ -80,7 +93,6 @@ export class AuthService {
     this.refreshTtlSeconds = Math.max(1, Math.floor(this.refreshTtlMs / 1000));
 
     const cookieSecureRaw = this.configService.get<string>('COOKIE_SECURE');
-    const nodeEnv = this.configService.get<NodeEnvironment>('NODE_ENV');
     this.cookieSecure =
       cookieSecureRaw !== undefined
         ? cookieSecureRaw.toLowerCase() === 'true'
