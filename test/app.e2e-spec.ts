@@ -978,4 +978,73 @@ describe('Orders & Products API + Socket.IO (e2e)', () => {
 
     client.disconnect();
   });
+
+  it('POST /api/graphql rejects unauthenticated requests and serves analyticsSummary & warehouses with JWT', async () => {
+    const query = `
+      query TestInventoryGraphQL {
+        analyticsSummary {
+          ordersCount
+          productsCount
+          totals {
+            usd
+            uah
+          }
+        }
+        warehouses {
+          id
+          name
+          city
+          ordersCount
+          productsCount
+        }
+      }
+    `;
+
+    const unauthRes = await request(app.getHttpServer())
+      .post('/api/graphql')
+      .send({ query })
+      .expect(200);
+
+    const unauthBody = unauthRes.body as {
+      errors?: Array<{
+        message: string;
+        extensions?: { originalError?: { statusCode?: number } };
+      }>;
+    };
+    expect(unauthBody.errors).toBeDefined();
+    expect(unauthBody.errors?.[0]?.message).toContain(
+      'Authentication required',
+    );
+
+    const authRes = await request(app.getHttpServer())
+      .post('/api/graphql')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ query })
+      .expect(200);
+
+    const authBody = authRes.body as {
+      errors?: unknown[];
+      data?: {
+        analyticsSummary: {
+          ordersCount: number;
+          productsCount: number;
+          totals: { usd: number; uah: number };
+        };
+        warehouses: Array<{
+          id: number;
+          name: string;
+          city: string;
+          ordersCount: number;
+          productsCount: number;
+        }>;
+      };
+    };
+
+    expect(authBody.errors).toBeUndefined();
+    expect(authBody.data?.analyticsSummary.ordersCount).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(authBody.data?.warehouses).toHaveLength(1);
+    expect(authBody.data?.warehouses[0]?.city).toBe('Киев');
+  });
 });

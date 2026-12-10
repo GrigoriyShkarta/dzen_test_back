@@ -7,5 +7,6 @@ import { WarehousesService } from './warehouses.service';
   imports: [PrismaModule],
   controllers: [WarehousesController],
   providers: [WarehousesService],
+  exports: [WarehousesService],
 })
 export class WarehousesModule {}
